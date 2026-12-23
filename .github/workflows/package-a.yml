@@ -103,6 +103,7 @@ jobs:
           set -euo pipefail
           echo 'Disk before cleanup:'
           df -h /
+          echo "runner_cpus=$(nproc)"
           rustup toolchain uninstall stable 2>/dev/null || true
           sudo rm -rf \
             /usr/share/dotnet \
@@ -145,6 +146,8 @@ jobs:
           ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
           ANDROID_NDK: ${{ steps.ndk.outputs.ndk-path }}
           ANDROID_NDK_LATEST_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
         run: |
           set -euo pipefail
           dart tool/package.dart android --arch arm64 --env stable -v
