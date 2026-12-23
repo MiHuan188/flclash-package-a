@@ -54,10 +54,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          rustup toolchain install 1.100.0 --profile minimal \
-            --component clippy,rustfmt \
-            --target aarch64-apple-darwin,x86_64-apple-darwin,aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,aarch64-pc-windows-msvc,x86_64-pc-windows-msvc,aarch64-unknown-linux-gnu,x86_64-unknown-linux-gnu
+          rustup toolchain install 1.100.0 --profile minimal --target aarch64-linux-android
           rustup default 1.100.0
+          echo 'RUSTUP_TOOLCHAIN=1.100.0' >> "$GITHUB_ENV"
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -95,6 +94,40 @@ jobs:
             printf 'storePassword=%s\n' "$SIGNING_STORE_PASSWORD"
             printf 'keyPassword=%s\n' "$SIGNING_KEY_PASSWORD"
           } >> android/local.properties
+
+      - name: Free runner disk space
+        shell: bash
+        env:
+          KEEP_NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          echo 'Disk before cleanup:'
+          df -h /
+          rustup toolchain uninstall stable 2>/dev/null || true
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/share/swift \
+            /opt/hostedtoolcache/CodeQL \
+            /opt/microsoft/msedge \
+            /opt/az \
+            /usr/local/share/powershell \
+            /usr/local/share/chromium \
+            /usr/local/share/boost
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          sudo rm -rf "$SDK/system-images" "$SDK/emulator" "$SDK/sources"
+          KEEP_NDK_REAL="$(readlink -f "$KEEP_NDK")"
+          if [ -d "$SDK/ndk" ]; then
+            for dir in "$SDK/ndk"/*; do
+              [ -e "$dir" ] || continue
+              if [ "$(readlink -f "$dir")" != "$KEEP_NDK_REAL" ]; then
+                sudo rm -rf "$dir"
+              fi
+            done
+          fi
+          sudo apt-get clean
+          echo 'Disk after cleanup:'
+          df -h /
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
