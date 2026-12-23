@@ -61,6 +61,8 @@ class DevicePushIdentity {
     );
   }
 
+  static const legacySubscriptionId = 'legacy';
+
   static int managedProfileId(String deviceId) {
     final digest = sha256.convert(
       utf8.encode('flclash.device_push.profile.v1:$deviceId'),
@@ -70,6 +72,16 @@ class DevicePushIdentity {
       value = ((value << 8) | byte) & 0x1FFFFFFFFFFFFFFF;
     }
     return (1 << 62) | value;
+  }
+
+  static int profileIdFor(
+    String deviceId,
+    String subscriptionId, {
+    required bool legacy,
+  }) {
+    return legacy
+        ? managedProfileId(deviceId)
+        : managedProfileId('$deviceId:$subscriptionId');
   }
 
   static Uint8List _hmac(String domain, String androidId) {

@@ -1589,5 +1589,9 @@
   "devicePushErrorEmpty": "订阅内容为空",
   "devicePushErrorInvalidContent": "订阅内容不是有效的 Clash YAML",
   "devicePushErrorTooLarge": "订阅内容过大",
-  "devicePushErrorLocal": "下载的配置无法保存"
+  "devicePushErrorLocal": "下载的配置无法保存",
+  "devicePushShareCodePrompt": "复制设备码发给我",
+  "devicePushCopyCode": "复制设备码",
+  "devicePushSubscriptions": "订阅",
+  "devicePushNoSubscriptions": "暂无订阅"
 }

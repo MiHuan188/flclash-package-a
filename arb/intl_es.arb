@@ -1589,5 +1589,9 @@
   "devicePushErrorEmpty": "La suscripción está vacía",
   "devicePushErrorInvalidContent": "La suscripción no es un YAML de Clash válido",
   "devicePushErrorTooLarge": "La suscripción es demasiado grande",
-  "devicePushErrorLocal": "No se pudo guardar la configuración descargada"
+  "devicePushErrorLocal": "No se pudo guardar la configuración descargada",
+  "devicePushShareCodePrompt": "Copy the device code and send it to me",
+  "devicePushCopyCode": "Copy device code",
+  "devicePushSubscriptions": "Subscriptions",
+  "devicePushNoSubscriptions": "No subscriptions yet"
 }

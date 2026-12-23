@@ -5,6 +5,7 @@ import 'package:fl_clash/device_push/device_push_api.dart';
 import 'package:fl_clash/device_push/device_push_error.dart';
 import 'package:fl_clash/device_push/device_push_identity.dart';
 import 'package:fl_clash/device_push/device_push_store.dart';
+import 'package:fl_clash/device_push/device_push_sync.dart';
 import 'package:fl_clash/device_push/subscription_cleaner.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -35,9 +36,8 @@ class DevicePushState {
     this.syncing = false,
     this.error,
     this.lastSyncAt,
-    this.subscriptionInfo,
-    this.fallbackRemainingBytes,
-    this.displayName,
+    this.subscriptions = const [],
+    this.revisions = const {},
     this.provisioned = false,
   });
 
@@ -45,19 +45,9 @@ class DevicePushState {
   final bool syncing;
   final DevicePushError? error;
   final DateTime? lastSyncAt;
-  final SubscriptionInfo? subscriptionInfo;
-  final int? fallbackRemainingBytes;
-  final String? displayName;
+  final List<DevicePushSubscriptionSnapshot> subscriptions;
+  final Map<String, Object?> revisions;
   final bool provisioned;
-
-  int? get remainingBytes {
-    final info = subscriptionInfo;
-    if (info != null && info.total > 0) {
-      final remaining = info.total - info.upload - info.download;
-      return remaining < 0 ? 0 : remaining;
-    }
-    return fallbackRemainingBytes;
-  }
 
   DevicePushState copyWith({
     DevicePushIdentity? identity,
@@ -65,10 +55,8 @@ class DevicePushState {
     DevicePushError? error,
     bool clearError = false,
     DateTime? lastSyncAt,
-    bool updateTraffic = false,
-    SubscriptionInfo? subscriptionInfo,
-    int? fallbackRemainingBytes,
-    String? displayName,
+    List<DevicePushSubscriptionSnapshot>? subscriptions,
+    Map<String, Object?>? revisions,
     bool? provisioned,
   }) {
     return DevicePushState(
@@ -76,13 +64,8 @@ class DevicePushState {
       syncing: syncing ?? this.syncing,
       error: clearError ? null : (error ?? this.error),
       lastSyncAt: lastSyncAt ?? this.lastSyncAt,
-      subscriptionInfo: updateTraffic
-          ? subscriptionInfo
-          : this.subscriptionInfo,
-      fallbackRemainingBytes: updateTraffic
-          ? fallbackRemainingBytes
-          : this.fallbackRemainingBytes,
-      displayName: displayName ?? this.displayName,
+      subscriptions: subscriptions ?? this.subscriptions,
+      revisions: revisions ?? this.revisions,
       provisioned: provisioned ?? this.provisioned,
     );
   }
@@ -115,13 +98,20 @@ class DevicePushController extends Notifier<DevicePushState> {
     }
     state = state.copyWith(
       lastSyncAt: snapshot.lastSyncAt,
-      updateTraffic: true,
-      subscriptionInfo: snapshot.subscriptionInfo,
-      fallbackRemainingBytes: snapshot.fallbackRemainingBytes,
-      displayName: snapshot.displayName,
+      subscriptions: devicePushSubscriptionsFromSnapshot(snapshot),
+      revisions: snapshot.revisions,
       provisioned: snapshot.provisioned,
     );
     await _resolveIdentity();
+  }
+
+  Future<DevicePushIdentity?> loadIdentity() async {
+    await _ready();
+    final identity = await _resolveIdentity();
+    if (identity == null) {
+      _fail(DevicePushError.identityUnavailable);
+    }
+    return identity;
   }
 
   Future<DevicePushIdentity?> _resolveIdentity() {
@@ -178,7 +168,7 @@ class DevicePushController extends Notifier<DevicePushState> {
     await ref.read(devicePushSnapshotStoreProvider).write(snapshot);
   }
 
-  Future<void> sync() async {
+  Future<void> sync({bool manual = false}) async {
     if (_syncing) {
       return;
     }
@@ -187,7 +177,7 @@ class DevicePushController extends Notifier<DevicePushState> {
       state = state.copyWith(syncing: true, clearError: true);
     }
     try {
-      await _runSync();
+      await _runSync(manual);
     } finally {
       _syncing = false;
       if (ref.mounted) {
@@ -196,7 +186,7 @@ class DevicePushController extends Notifier<DevicePushState> {
     }
   }
 
-  Future<void> _runSync() async {
+  Future<void> _runSync(bool manual) async {
     try {
       await _ready();
       final identity = await _resolveIdentity();
@@ -205,26 +195,8 @@ class DevicePushController extends Notifier<DevicePushState> {
         return;
       }
       final snapshot = await _snapshot();
-      final api = ref.read(devicePushApiProvider);
-      final appVersion = globalState.packageInfo.version;
-      final userAgent = 'FlClash/$appVersion';
-      final response = await api.sync(
-        identity: identity,
-        appVersion: appVersion,
-        userAgent: userAgent,
-        usage: snapshot.subscriptionInfo,
-      );
-      final url = response.subscriptionUrl;
-      if (url == null) {
-        await _saveUnconfigured(snapshot);
-        return;
-      }
-      final download = await api.downloadSubscription(
-        url,
-        userAgent: userAgent,
-      );
-      final cleaned = cleanSubscription(download.bytes);
-      await _saveProvisioned(identity, response, download, cleaned);
+      final response = await _requestSync(identity, snapshot);
+      await _applyResponse(identity, snapshot, response, manual);
     } on DevicePushException catch (error) {
       _fail(error.error);
     } catch (_) {
@@ -232,34 +204,129 @@ class DevicePushController extends Notifier<DevicePushState> {
     }
   }
 
-  Future<void> _saveUnconfigured(DevicePushSnapshot snapshot) async {
-    final now = DateTime.now();
-    await _saveSnapshot(
-      DevicePushSnapshot(
-        lastSyncAt: now,
-        subscriptionInfo: snapshot.subscriptionInfo,
-        fallbackRemainingBytes: snapshot.fallbackRemainingBytes,
-        displayName: snapshot.displayName,
-      ),
+  Future<DevicePushSyncResponse> _requestSync(
+    DevicePushIdentity identity,
+    DevicePushSnapshot snapshot,
+  ) {
+    final previousList = devicePushSubscriptionsFromSnapshot(snapshot);
+    final api = ref.read(devicePushApiProvider);
+    final appVersion = globalState.packageInfo.version;
+    return api.sync(
+      identity: identity,
+      appVersion: appVersion,
+      userAgent: 'FlClash/$appVersion',
+      usage: devicePushLegacyUsageOf(previousList),
+      usages: devicePushUsagesOf(previousList),
     );
-    if (ref.mounted) {
-      state = state.copyWith(lastSyncAt: now, provisioned: false);
-    }
   }
 
-  Future<void> _saveProvisioned(
+  Future<void> _applyResponse(
     DevicePushIdentity identity,
+    DevicePushSnapshot snapshot,
     DevicePushSyncResponse response,
-    SubscriptionDownload download,
-    CleanedSubscription cleaned,
+    bool manual,
   ) async {
-    final profileId = DevicePushIdentity.managedProfileId(identity.deviceId);
+    final previousList = devicePushSubscriptionsFromSnapshot(snapshot);
+    final previousSubs = {
+      for (final subscription in previousList)
+        subscription.id: subscription,
+    };
+    final previousManaged = devicePushPreviousManagedIds(
+      deviceId: identity.deviceId,
+      snapshot: snapshot,
+      subscriptions: previousList,
+    );
+    final api = ref.read(devicePushApiProvider);
+    final appVersion = globalState.packageInfo.version;
+    final userAgent = 'FlClash/$appVersion';
+    final batch = await syncDevicePushSubscriptions(
+      subscriptions: response.subscriptions,
+      previous: previousSubs,
+      revisions: snapshot.revisions,
+      manual: manual,
+      legacyBaseline: snapshot.needsLegacyBaseline,
+      syncOne: (subscription, old) => _syncSubscription(
+        identity.deviceId,
+        subscription,
+        old,
+        api,
+        userAgent,
+      ),
+    );
+    final hasList = response.hasSubscriptionList;
+    final nextSubs = <String, DevicePushSubscriptionSnapshot>{
+      if (!hasList) ...previousSubs,
+      ...batch.subscriptions,
+    };
+    final desiredManaged = {
+      for (final subscription in response.subscriptions)
+        DevicePushIdentity.profileIdFor(
+          identity.deviceId,
+          subscription.id,
+          legacy: subscription.legacy,
+        ),
+    };
+    final Set<int> managed;
+    final Map<String, Object?> nextRevisions;
+    if (hasList) {
+      managed = desiredManaged;
+      nextRevisions = {
+        for (final subscription in response.subscriptions)
+          if (batch.revisions.containsKey(subscription.id))
+            subscription.id: batch.revisions[subscription.id],
+      };
+      await _deleteRemovedManaged(previousManaged.difference(managed));
+    } else {
+      managed = {...previousManaged, ...desiredManaged};
+      nextRevisions = batch.revisions;
+    }
+    final now = DateTime.now();
+    final provisioned = response.subscriptions.any(
+      (subscription) => subscription.subscriptionUrl != null,
+    );
+    final nextSnapshot = DevicePushSnapshot(
+      lastSyncAt: now,
+      provisioned: provisioned,
+      subscriptions: nextSubs,
+      revisions: nextRevisions,
+      managedProfileIds: managed,
+    );
+    await _saveSnapshot(nextSnapshot);
+    if (!ref.mounted) {
+      return;
+    }
+    state = state.copyWith(
+      lastSyncAt: now,
+      subscriptions: nextSubs.values.toList(growable: false),
+      revisions: nextRevisions,
+      provisioned: provisioned,
+    );
+  }
+
+  Future<DevicePushSubscriptionSnapshot> _syncSubscription(
+    String deviceId,
+    DevicePushSubscription subscription,
+    DevicePushSubscriptionSnapshot? old,
+    DevicePushApiClient api,
+    String userAgent,
+  ) async {
+    final url = subscription.subscriptionUrl;
+    if (url == null) {
+      throw const DevicePushException(DevicePushError.invalidSubscriptionUrl);
+    }
+    final download = await api.downloadSubscription(url, userAgent: userAgent);
+    final cleaned = cleanSubscription(download.bytes);
+    final profileId = DevicePushIdentity.profileIdFor(
+      deviceId,
+      subscription.id,
+      legacy: subscription.legacy,
+    );
     final existing = ref.read(profilesProvider).getProfile(profileId);
     final label =
-        response.displayName ??
-        (existing == null
-            ? currentAppLocalizations.devicePushDefaultProfile
-            : existing.realLabel);
+        subscription.displayName ??
+        existing?.realLabel ??
+        old?.displayName ??
+        currentAppLocalizations.devicePushDefaultProfile;
     final base =
         existing ??
         Profile(
@@ -285,34 +352,29 @@ class DevicePushController extends Notifier<DevicePushState> {
     );
     ref.read(profilesActionProvider.notifier).putProfile(updated);
     _applyProfile(profileId);
-    final now = DateTime.now();
-    final fallback = cleaned.remainingBytesFallback;
-    await _saveSnapshot(
-      DevicePushSnapshot(
-        lastSyncAt: now,
-        subscriptionInfo: download.subscriptionInfo,
-        fallbackRemainingBytes: fallback,
-        displayName: label,
-        provisioned: true,
-      ),
-    );
-    if (!ref.mounted) {
-      return;
-    }
-    state = state.copyWith(
-      lastSyncAt: now,
-      updateTraffic: true,
-      subscriptionInfo: download.subscriptionInfo,
-      fallbackRemainingBytes: fallback,
-      displayName: label,
-      provisioned: true,
-    );
     if (cleaned.retainedProxies.isNotEmpty) {
       commonPrint.log(
-        'device push kept prompt proxies that are still referenced: '
-        '${cleaned.retainedProxies.join(', ')}',
+        'device push subscription ${subscription.id} kept prompt proxies that '
+        'are still referenced: ${cleaned.retainedProxies.join(', ')}',
         logLevel: LogLevel.warning,
       );
+    }
+    return DevicePushSubscriptionSnapshot(
+      id: subscription.id,
+      displayName: label,
+      subscriptionInfo: download.subscriptionInfo,
+      fallbackRemainingBytes: cleaned.remainingBytesFallback,
+      legacy: subscription.legacy,
+    );
+  }
+
+  Future<void> _deleteRemovedManaged(Set<int> removed) async {
+    final profilesAction = ref.read(profilesActionProvider.notifier);
+    for (final id in removed) {
+      if (ref.read(profilesProvider).getProfile(id) == null) {
+        continue;
+      }
+      await profilesAction.deleteProfile(id);
     }
   }
 

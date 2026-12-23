@@ -1589,5 +1589,9 @@
   "devicePushErrorEmpty": "Подписка пуста",
   "devicePushErrorInvalidContent": "Подписка не является корректным YAML Clash",
   "devicePushErrorTooLarge": "Подписка слишком большая",
-  "devicePushErrorLocal": "Не удалось сохранить загруженную конфигурацию"
+  "devicePushErrorLocal": "Не удалось сохранить загруженную конфигурацию",
+  "devicePushShareCodePrompt": "Copy the device code and send it to me",
+  "devicePushCopyCode": "Copy device code",
+  "devicePushSubscriptions": "Subscriptions",
+  "devicePushNoSubscriptions": "No subscriptions yet"
 }

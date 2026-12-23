@@ -1794,5 +1794,9 @@
   "devicePushErrorEmpty": "The subscription is empty",
   "devicePushErrorInvalidContent": "The subscription is not valid Clash YAML",
   "devicePushErrorTooLarge": "The subscription is too large",
-  "devicePushErrorLocal": "The downloaded configuration could not be saved"
+  "devicePushErrorLocal": "The downloaded configuration could not be saved",
+  "devicePushShareCodePrompt": "Copy the device code and send it to me",
+  "devicePushCopyCode": "Copy device code",
+  "devicePushSubscriptions": "Subscriptions",
+  "devicePushNoSubscriptions": "No subscriptions yet"
 }

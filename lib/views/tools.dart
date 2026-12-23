@@ -19,7 +19,6 @@ import 'config/network.dart';
 import 'config/tailscale.dart';
 import 'developer.dart';
 import 'device_push.dart';
-import 'disclaimer.dart';
 import 'theme.dart';
 
 class ToolsView extends ConsumerStatefulWidget {
@@ -57,7 +56,6 @@ class _ToolViewState extends ConsumerState<ToolsView> {
     return generateSection(
       title: context.appLocalizations.other,
       items: [
-        const _DisclaimerItem(),
         if (enableDeveloperMode) const _DeveloperItem(),
         const _InfoItem(),
       ],
@@ -256,19 +254,6 @@ class _DnsItem extends StatelessWidget {
       leading: const GlyphIcon(AppGlyphs.dns),
       title: const Text('DNS'),
       widget: const DnsView(),
-    );
-  }
-}
-
-class _DisclaimerItem extends StatelessWidget {
-  const _DisclaimerItem();
-
-  @override
-  Widget build(BuildContext context) {
-    return ListItem.open(
-      leading: const GlyphIcon(AppGlyphs.gavel),
-      title: Text(context.appLocalizations.disclaimer),
-      widget: const DisclaimerView(),
     );
   }
 }

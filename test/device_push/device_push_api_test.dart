@@ -1,5 +1,7 @@
 import 'package:fl_clash/device_push/device_push_api.dart';
 import 'package:fl_clash/device_push/device_push_error.dart';
+import 'package:fl_clash/device_push/device_push_identity.dart';
+import 'package:fl_clash/models/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -20,21 +22,70 @@ void main() {
     };
   }
 
-  test('parses the provisioning response', () {
+  test('parses the legacy single subscription response', () {
     final parsed = parse(response());
 
+    expect(parsed.hasSubscriptionList, isFalse);
     expect(parsed.subscriptionUrl, 'https://example.com/sub.yaml');
     expect(parsed.displayName, '套餐A');
     expect(parsed.syncAfterSeconds, 300);
+    expect(parsed.subscriptions, hasLength(1));
+    final legacy = parsed.subscriptions.single;
+    expect(legacy.id, DevicePushIdentity.legacySubscriptionId);
+    expect(legacy.legacy, isTrue);
+    expect(legacy.subscriptionUrl, 'https://example.com/sub.yaml');
+    expect(legacy.displayName, '套餐A');
+    expect(legacy.revision, 3);
   });
 
-  test('treats null and empty provisioning values as unset', () {
+  test('prefers subscriptions over the legacy top-level fields', () {
+    final parsed = parse(
+      response({
+        'subscriptions': [
+          {
+            'id': 'a',
+            'display_name': '套餐A',
+            'subscription_url': 'https://example.com/a.yaml',
+            'legacy': false,
+            'revision': 2,
+          },
+          {
+            'id': 'b',
+            'display_name': '套餐B',
+            'subscription_url': 'https://example.com/b.yaml',
+            'legacy': true,
+            'revision': '5',
+          },
+        ],
+      }),
+    );
+
+    expect(parsed.hasSubscriptionList, isTrue);
+    expect(parsed.subscriptions.map((item) => item.id), ['a', 'b']);
+    expect(parsed.subscriptions.first.legacy, isFalse);
+    expect(parsed.subscriptions.first.revision, 2);
+    expect(parsed.subscriptions.last.legacy, isTrue);
+    expect(parsed.subscriptions.last.revision, '5');
+    expect(parsed.subscriptionUrl, 'https://example.com/sub.yaml');
+    expect(parsed.displayName, '套餐A');
+  });
+
+  test('treats an empty subscription list as a complete list', () {
+    final parsed = parse(response({'subscriptions': []}));
+
+    expect(parsed.hasSubscriptionList, isTrue);
+    expect(parsed.subscriptions, isEmpty);
+  });
+
+  test('an unconfigured legacy response has no subscription', () {
     final parsed = parse(
       response({'subscription_url': null, 'display_name': '  '}),
     );
 
+    expect(parsed.hasSubscriptionList, isFalse);
     expect(parsed.subscriptionUrl, isNull);
     expect(parsed.displayName, isNull);
+    expect(parsed.subscriptions, isEmpty);
   });
 
   test('rejects another device id', () {
@@ -51,7 +102,7 @@ void main() {
     );
   });
 
-  test('rejects an invalid field type', () {
+  test('rejects invalid field types', () {
     expect(
       () => parse(response({'subscription_url': 1})),
       throwsA(isA<DevicePushException>()),
@@ -60,9 +111,101 @@ void main() {
       () => parse(response({'sync_after_seconds': 'soon'})),
       throwsA(isA<DevicePushException>()),
     );
+    expect(
+      () => parse(
+        response({
+          'subscriptions': [
+            {
+              'id': 'a',
+              'subscription_url': 'https://example.com/a.yaml',
+              'legacy': 'yes',
+            },
+          ],
+        }),
+      ),
+      throwsA(isA<DevicePushException>()),
+    );
+    expect(
+      () => parse(
+        response({
+          'subscriptions': [
+            {'id': 'a', 'revision': '1'},
+            {'id': 'a', 'revision': '2'},
+          ],
+        }),
+      ),
+      throwsA(isA<DevicePushException>()),
+    );
   });
 
   test('uses the fixed API host', () {
     expect(devicePushApiBase, 'https://flclash-push-7e3b.pages.dev');
+  });
+
+  test('serializes per-subscription usages alongside the legacy usage', () {
+    final identity = DevicePushIdentity.derive('test-android-id');
+    final payload = devicePushSyncPayload(
+      identity: identity,
+      appVersion: '0.9.7',
+      usage: const SubscriptionInfo(
+        upload: 1,
+        download: 2,
+        total: 100,
+        expire: 1800000000,
+      ),
+      usages: const [
+        DevicePushUsage(
+          subscriptionId: 'a',
+          info: SubscriptionInfo(
+            upload: 3,
+            download: 4,
+            total: 200,
+            expire: 1800000100,
+          ),
+        ),
+        DevicePushUsage(
+          subscriptionId: 'b',
+          info: SubscriptionInfo(
+            upload: 5,
+            download: 6,
+            total: 300,
+          ),
+        ),
+      ],
+    );
+
+    expect(payload['usage'], {
+      'used': 3,
+      'total': 100,
+      'expire': 1800000000,
+    });
+    expect(payload['usages'], [
+      {
+        'subscription_id': 'a',
+        'used': 7,
+        'total': 200,
+        'expire': 1800000100,
+      },
+      {
+        'subscription_id': 'b',
+        'used': 11,
+        'total': 300,
+        'expire': 0,
+      },
+    ]);
+  });
+
+  test('omits usage when there is no data', () {
+    final payload = devicePushSyncPayload(
+      identity: DevicePushIdentity.derive('test-android-id'),
+      appVersion: '0.9.7',
+      usage: const SubscriptionInfo(),
+      usages: const [
+        DevicePushUsage(subscriptionId: 'a', info: SubscriptionInfo()),
+      ],
+    );
+
+    expect(payload.containsKey('usage'), isFalse);
+    expect(payload.containsKey('usages'), isFalse);
   });
 }

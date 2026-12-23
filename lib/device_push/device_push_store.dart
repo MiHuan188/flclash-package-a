@@ -1,7 +1,74 @@
 import 'dart:convert';
 
+import 'package:fl_clash/device_push/device_push_error.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class DevicePushSubscriptionSnapshot {
+  const DevicePushSubscriptionSnapshot({
+    required this.id,
+    this.displayName,
+    this.subscriptionInfo,
+    this.fallbackRemainingBytes,
+    this.legacy = false,
+    this.error,
+  });
+
+  final String id;
+  final String? displayName;
+  final SubscriptionInfo? subscriptionInfo;
+  final int? fallbackRemainingBytes;
+  final bool legacy;
+  final DevicePushError? error;
+
+  int? get remainingBytes {
+    final info = subscriptionInfo;
+    if (info != null && info.total > 0) {
+      final remaining = info.total - info.upload - info.download;
+      return remaining < 0 ? 0 : remaining;
+    }
+    return fallbackRemainingBytes;
+  }
+
+  Map<String, Object?> toJson() => {
+    'displayName': displayName,
+    'subscriptionInfo': subscriptionInfo?.toJson(),
+    'fallbackRemainingBytes': fallbackRemainingBytes,
+    'legacy': legacy,
+    if (error != null) 'error': error!.name,
+  };
+
+  factory DevicePushSubscriptionSnapshot.fromJson(
+    String id,
+    Map<String, Object?> json,
+  ) {
+    final info = json['subscriptionInfo'];
+    final fallback = json['fallbackRemainingBytes'];
+    final name = json['displayName'];
+    final errorName = json['error'];
+    return DevicePushSubscriptionSnapshot(
+      id: id,
+      displayName: name is String && name.trim().isNotEmpty ? name : null,
+      subscriptionInfo: info is Map
+          ? SubscriptionInfo.fromJson(Map<String, Object?>.from(info))
+          : null,
+      fallbackRemainingBytes: fallback is num && fallback >= 0
+          ? fallback.toInt()
+          : null,
+      legacy: json['legacy'] == true,
+      error: errorName is String ? _errorByName(errorName) : null,
+    );
+  }
+}
+
+DevicePushError? _errorByName(String name) {
+  for (final error in DevicePushError.values) {
+    if (error.name == name) {
+      return error;
+    }
+  }
+  return null;
+}
 
 class DevicePushSnapshot {
   const DevicePushSnapshot({
@@ -10,13 +77,35 @@ class DevicePushSnapshot {
     this.fallbackRemainingBytes,
     this.displayName,
     this.provisioned = false,
+    this.subscriptions = const {},
+    this.revisions = const {},
+    this.managedProfileIds,
   });
 
   final DateTime? lastSyncAt;
+
+  /// v1 fields, read only to migrate an older cache.
   final SubscriptionInfo? subscriptionInfo;
   final int? fallbackRemainingBytes;
   final String? displayName;
+
   final bool provisioned;
+  final Map<String, DevicePushSubscriptionSnapshot> subscriptions;
+
+  /// Subscription id to the revision last downloaded or recorded for it.
+  final Map<String, Object?> revisions;
+
+  /// Null for a v1 snapshot that predates the managed profile set.
+  final Set<int>? managedProfileIds;
+
+  bool get needsLegacyBaseline =>
+      subscriptions.isEmpty &&
+      revisions.isEmpty &&
+      managedProfileIds == null &&
+      (lastSyncAt != null ||
+          subscriptionInfo != null ||
+          fallbackRemainingBytes != null ||
+          displayName != null);
 
   Map<String, Object?> toJson() => {
     'lastSyncAt': lastSyncAt?.millisecondsSinceEpoch,
@@ -24,6 +113,12 @@ class DevicePushSnapshot {
     'fallbackRemainingBytes': fallbackRemainingBytes,
     'displayName': displayName,
     'provisioned': provisioned,
+    'subscriptions': {
+      for (final entry in subscriptions.entries)
+        entry.key: entry.value.toJson(),
+    },
+    'revisions': revisions,
+    'managedProfileIds': managedProfileIds?.toList(),
   };
 
   factory DevicePushSnapshot.fromJson(Map<String, Object?> json) {
@@ -31,6 +126,44 @@ class DevicePushSnapshot {
     final info = json['subscriptionInfo'];
     final fallback = json['fallbackRemainingBytes'];
     final name = json['displayName'];
+    final subscriptions = <String, DevicePushSubscriptionSnapshot>{};
+    final rawSubscriptions = json['subscriptions'];
+    if (rawSubscriptions is Map) {
+      for (final entry in rawSubscriptions.entries) {
+        if (entry.key is! String || entry.value is! Map) {
+          continue;
+        }
+        try {
+          subscriptions[entry.key as String] =
+              DevicePushSubscriptionSnapshot.fromJson(
+                entry.key as String,
+                Map<String, Object?>.from(entry.value as Map),
+              );
+        } catch (_) {
+          // One unreadable cached subscription does not discard the rest.
+        }
+      }
+    }
+    final revisions = <String, Object?>{};
+    final rawRevisions = json['revisions'];
+    if (rawRevisions is Map) {
+      for (final entry in rawRevisions.entries) {
+        if (entry.key is String &&
+            (entry.value == null ||
+                entry.value is num ||
+                entry.value is String)) {
+          revisions[entry.key as String] = entry.value;
+        }
+      }
+    }
+    final rawManaged = json['managedProfileIds'];
+    Set<int>? managedProfileIds;
+    if (rawManaged is List) {
+      managedProfileIds = {
+        for (final id in rawManaged)
+          if (id is num) id.toInt(),
+      };
+    }
     return DevicePushSnapshot(
       lastSyncAt: lastSyncAt is num
           ? DateTime.fromMillisecondsSinceEpoch(lastSyncAt.toInt())
@@ -43,6 +176,9 @@ class DevicePushSnapshot {
           : null,
       displayName: name is String && name.trim().isNotEmpty ? name : null,
       provisioned: json['provisioned'] == true,
+      subscriptions: subscriptions,
+      revisions: revisions,
+      managedProfileIds: managedProfileIds,
     );
   }
 }

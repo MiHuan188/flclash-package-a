@@ -38,6 +38,33 @@ void main() {
     expect(identity.deviceCode, isNot(identity.deviceSecret));
   });
 
+  test('keeps the legacy profile id and namespaces new subscriptions', () {
+    const deviceId = 'device-id';
+    final legacyId = DevicePushIdentity.profileIdFor(
+      deviceId,
+      'sub-1',
+      legacy: true,
+    );
+    final first = DevicePushIdentity.profileIdFor(
+      deviceId,
+      'sub-1',
+      legacy: false,
+    );
+    final second = DevicePushIdentity.profileIdFor(
+      deviceId,
+      'sub-2',
+      legacy: false,
+    );
+
+    expect(legacyId, DevicePushIdentity.managedProfileId(deviceId));
+    expect(
+      first,
+      DevicePushIdentity.managedProfileId('$deviceId:sub-1'),
+    );
+    expect(first, isNot(legacyId));
+    expect(first, isNot(second));
+  });
+
   test('places managed profiles outside the snowflake id range', () {
     final id = DevicePushIdentity.managedProfileId('device-id');
 

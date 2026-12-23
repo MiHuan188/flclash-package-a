@@ -1589,5 +1589,9 @@
   "devicePushErrorEmpty": "L'abonnement est vide",
   "devicePushErrorInvalidContent": "L'abonnement n'est pas un YAML Clash valide",
   "devicePushErrorTooLarge": "L'abonnement est trop volumineux",
-  "devicePushErrorLocal": "La configuration téléchargée n'a pas pu être enregistrée"
+  "devicePushErrorLocal": "La configuration téléchargée n'a pas pu être enregistrée",
+  "devicePushShareCodePrompt": "Copy the device code and send it to me",
+  "devicePushCopyCode": "Copy device code",
+  "devicePushSubscriptions": "Subscriptions",
+  "devicePushNoSubscriptions": "No subscriptions yet"
 }

@@ -22,6 +22,8 @@ import 'package:native/native.dart' show NetworkState;
 
 import 'pages/pages.dart';
 
+bool _deviceCodePromptShown = false;
+
 Widget buildManagerStack({
   required bool isDesktop,
   required Future<void> Function(NetworkState state) onConnectivityChanged,
@@ -81,6 +83,7 @@ class ApplicationState extends ConsumerState<Application>
       }
       _autoUpdateProfilesTask();
       _initLink();
+      unawaited(_showDeviceCodeDialog());
       _syncDevicePush();
       if (!developerBuild) {
         unawaited(app?.initShortcuts());
@@ -147,10 +150,57 @@ class ApplicationState extends ConsumerState<Application>
     }
     if (system.isAndroid && globalState.isAttach) {
       final push = ref.read(devicePushProvider);
-      if (push.error == DevicePushError.network ||
-          push.error == DevicePushError.timeout) {
+      final networkError =
+          push.error == DevicePushError.network ||
+          push.error == DevicePushError.timeout ||
+          push.subscriptions.any(
+            (subscription) =>
+                subscription.error == DevicePushError.network ||
+                subscription.error == DevicePushError.timeout,
+          );
+      if (networkError) {
         _syncDevicePush();
       }
+    }
+  }
+
+  Future<void> _showDeviceCodeDialog() async {
+    if (!system.isAndroid || _deviceCodePromptShown) {
+      return;
+    }
+    _deviceCodePromptShown = true;
+    final identity = await ref.read(devicePushProvider.notifier).loadIdentity();
+    if (!mounted) {
+      return;
+    }
+    final localizations = currentAppLocalizations;
+    if (identity == null) {
+      await dialogs.showAlert(
+        title: localizations.devicePushDeviceCode,
+        message: TextSpan(text: localizations.devicePushErrorIdentity),
+      );
+      return;
+    }
+    final themeContext = globalState.navigatorKey.currentContext;
+    final codeStyle = themeContext == null
+        ? null
+        : AppTextStyle.title2.of(themeContext).toJetBrainsMono;
+    final result = await dialogs.showMessage(
+      title: localizations.devicePushDeviceCode,
+      message: TextSpan(
+        children: [
+          TextSpan(
+            text: identity.prettyDeviceCode,
+            style: codeStyle,
+          ),
+          TextSpan(text: '\n\n${localizations.devicePushShareCodePrompt}'),
+        ],
+      ),
+      confirmText: localizations.devicePushCopyCode,
+      cancelText: localizations.close,
+    );
+    if (result == true) {
+      await Clipboard.setData(ClipboardData(text: identity.deviceCode));
     }
   }
 

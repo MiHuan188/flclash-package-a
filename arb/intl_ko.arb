@@ -1589,5 +1589,9 @@
   "devicePushErrorEmpty": "구독이 비어 있습니다",
   "devicePushErrorInvalidContent": "구독이 올바른 Clash YAML이 아닙니다",
   "devicePushErrorTooLarge": "구독이 너무 큽니다",
-  "devicePushErrorLocal": "다운로드한 구성을 저장할 수 없습니다"
+  "devicePushErrorLocal": "다운로드한 구성을 저장할 수 없습니다",
+  "devicePushShareCodePrompt": "Copy the device code and send it to me",
+  "devicePushCopyCode": "Copy device code",
+  "devicePushSubscriptions": "Subscriptions",
+  "devicePushNoSubscriptions": "No subscriptions yet"
 }

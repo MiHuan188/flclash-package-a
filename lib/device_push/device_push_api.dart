@@ -32,22 +32,17 @@ class DevicePushApiClient {
     required String appVersion,
     required String userAgent,
     SubscriptionInfo? usage,
+    List<DevicePushUsage> usages = const [],
   }) async {
-    final usageJson = usage == null || (usage.total <= 0 && usage.expire <= 0)
-        ? null
-        : {
-            'used': usage.upload + usage.download,
-            'total': usage.total,
-            'expire': usage.expire,
-          };
     final body = utf8.encode(
-      json.encode({
-        'device_id': identity.deviceId,
-        'device_code': identity.deviceCode,
-        'device_secret': identity.deviceSecret,
-        'app_version': appVersion,
-        if (usageJson != null) 'usage': usageJson,
-      }),
+      json.encode(
+        devicePushSyncPayload(
+          identity: identity,
+          appVersion: appVersion,
+          usage: usage,
+          usages: usages,
+        ),
+      ),
     );
     final response = await _send(
       method: 'POST',
@@ -109,10 +104,7 @@ class DevicePushApiClient {
     SubscriptionInfo? info;
     if (header != null && header.trim().isNotEmpty) {
       final parsedInfo = SubscriptionInfo.formHString(header);
-      if (parsedInfo.upload > 0 ||
-          parsedInfo.download > 0 ||
-          parsedInfo.total > 0 ||
-          parsedInfo.expire > 0) {
+      if (devicePushHasUsage(parsedInfo)) {
         info = parsedInfo;
       }
     }
@@ -243,14 +235,82 @@ class SubscriptionDownload {
   final SubscriptionInfo? subscriptionInfo;
 }
 
+bool devicePushHasUsage(SubscriptionInfo info) {
+  return info.upload > 0 ||
+      info.download > 0 ||
+      info.total > 0 ||
+      info.expire > 0;
+}
+
+class DevicePushUsage {
+  const DevicePushUsage({required this.subscriptionId, required this.info});
+
+  final String subscriptionId;
+  final SubscriptionInfo info;
+
+  Map<String, Object?> toJson() => {
+    'subscription_id': subscriptionId,
+    'used': info.upload + info.download,
+    'total': info.total,
+    'expire': info.expire,
+  };
+}
+
+Map<String, Object?> devicePushSyncPayload({
+  required DevicePushIdentity identity,
+  required String appVersion,
+  SubscriptionInfo? usage,
+  List<DevicePushUsage> usages = const [],
+}) {
+  final usageJson = usage == null || !devicePushHasUsage(usage)
+      ? null
+      : {
+          'used': usage.upload + usage.download,
+          'total': usage.total,
+          'expire': usage.expire,
+        };
+  final usageItems = [
+    for (final item in usages)
+      if (devicePushHasUsage(item.info)) item.toJson(),
+  ];
+  return {
+    'device_id': identity.deviceId,
+    'device_code': identity.deviceCode,
+    'device_secret': identity.deviceSecret,
+    'app_version': appVersion,
+    if (usageJson != null) 'usage': usageJson,
+    if (usageItems.isNotEmpty) 'usages': usageItems,
+  };
+}
+
+class DevicePushSubscription {
+  const DevicePushSubscription({
+    required this.id,
+    required this.displayName,
+    required this.subscriptionUrl,
+    required this.legacy,
+    required this.revision,
+  });
+
+  final String id;
+  final String? displayName;
+  final String? subscriptionUrl;
+  final bool legacy;
+  final Object? revision;
+}
+
 class DevicePushSyncResponse {
   const DevicePushSyncResponse({
+    required this.subscriptions,
+    required this.hasSubscriptionList,
     required this.subscriptionUrl,
     required this.displayName,
     required this.revision,
     required this.syncAfterSeconds,
   });
 
+  final List<DevicePushSubscription> subscriptions;
+  final bool hasSubscriptionList;
   final String? subscriptionUrl;
   final String? displayName;
   final Object? revision;
@@ -267,11 +327,32 @@ class DevicePushSyncResponse {
     if (deviceId is! String || deviceId != expectedDeviceId) {
       throw const DevicePushException(DevicePushError.invalidResponse);
     }
-    final subscriptionUrl = json['subscription_url'];
-    final displayName = json['display_name'];
-    if ((subscriptionUrl != null && subscriptionUrl is! String) ||
-        (displayName != null && displayName is! String)) {
-      throw const DevicePushException(DevicePushError.invalidResponse);
+    final subscriptionUrl = _optionalString(json['subscription_url']);
+    final displayName = _optionalString(json['display_name']);
+    final revision = _optionalRevision(json['revision']);
+    final hasSubscriptionList = json.containsKey('subscriptions');
+    final List<DevicePushSubscription> subscriptions;
+    if (hasSubscriptionList) {
+      final raw = json['subscriptions'];
+      if (raw == null) {
+        subscriptions = const [];
+      } else if (raw is List) {
+        subscriptions = _parseSubscriptions(raw);
+      } else {
+        throw const DevicePushException(DevicePushError.invalidResponse);
+      }
+    } else if (subscriptionUrl == null && displayName == null) {
+      subscriptions = const [];
+    } else {
+      subscriptions = [
+        DevicePushSubscription(
+          id: DevicePushIdentity.legacySubscriptionId,
+          displayName: displayName,
+          subscriptionUrl: subscriptionUrl,
+          legacy: true,
+          revision: revision,
+        ),
+      ];
     }
     final syncAfter = json['sync_after_seconds'];
     int? syncAfterSeconds;
@@ -281,13 +362,67 @@ class DevicePushSyncResponse {
       }
       syncAfterSeconds = syncAfter.toInt();
     }
-    final url = (subscriptionUrl as String?)?.trim();
-    final name = (displayName as String?)?.trim();
     return DevicePushSyncResponse(
-      subscriptionUrl: url == null || url.isEmpty ? null : url,
-      displayName: name == null || name.isEmpty ? null : name,
-      revision: json['revision'],
+      subscriptions: subscriptions,
+      hasSubscriptionList: hasSubscriptionList,
+      subscriptionUrl: subscriptionUrl,
+      displayName: displayName,
+      revision: revision,
       syncAfterSeconds: syncAfterSeconds,
     );
   }
+}
+
+String? _optionalString(Object? value) {
+  if (value == null) {
+    return null;
+  }
+  if (value is! String) {
+    throw const DevicePushException(DevicePushError.invalidResponse);
+  }
+  final trimmed = value.trim();
+  return trimmed.isEmpty ? null : trimmed;
+}
+
+List<DevicePushSubscription> _parseSubscriptions(List<dynamic> raw) {
+  final result = <DevicePushSubscription>[];
+  final ids = <String>{};
+  for (final item in raw) {
+    if (item is! Map) {
+      throw const DevicePushException(DevicePushError.invalidResponse);
+    }
+    final rawId = item['id'];
+    final String id;
+    if (rawId is String) {
+      id = rawId.trim();
+    } else if (rawId is num) {
+      id = '$rawId';
+    } else {
+      throw const DevicePushException(DevicePushError.invalidResponse);
+    }
+    if (id.isEmpty || !ids.add(id)) {
+      throw const DevicePushException(DevicePushError.invalidResponse);
+    }
+    final legacy = item['legacy'];
+    if (legacy != null && legacy is! bool) {
+      throw const DevicePushException(DevicePushError.invalidResponse);
+    }
+    result.add(
+      DevicePushSubscription(
+        id: id,
+        displayName: _optionalString(item['display_name']),
+        subscriptionUrl: _optionalString(item['subscription_url']),
+        legacy: legacy == true,
+        revision: _optionalRevision(item['revision']),
+      ),
+    );
+  }
+  return result;
+}
+
+Object? _optionalRevision(Object? value) {
+  if (value == null || value is num || value is String) {
+    return value;
+  }
+  throw const DevicePushException(DevicePushError.invalidResponse);
 }

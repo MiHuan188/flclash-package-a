@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/device_push/device_push_controller.dart';
 import 'package:fl_clash/device_push/device_push_error.dart';
+import 'package:fl_clash/device_push/device_push_store.dart';
+import 'package:fl_clash/device_push/device_push_sync.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/services.dart';
@@ -63,9 +66,7 @@ class DevicePushView extends ConsumerWidget {
 
   Widget _deviceSection(BuildContext context, DevicePushState state) {
     final localizations = context.appLocalizations;
-    final displayName = state.displayName;
     final identity = state.identity;
-    final valueStyle = AppTextStyle.footnote.of(context).toLighter;
     return generateSection(
       title: localizations.devicePushDeviceCode,
       footer: localizations.devicePushDescription,
@@ -84,24 +85,12 @@ class DevicePushView extends ConsumerWidget {
             icon: const GlyphIcon(AppGlyphs.copy),
           ),
         ),
-        if (displayName != null)
-          ListItem(
-            title: Text(localizations.devicePushManagedProfile),
-            subtitle: Text(
-              displayName,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: valueStyle,
-            ),
-          ),
       ],
     );
   }
 
   Widget _statusSection(BuildContext context, DevicePushState state) {
     final localizations = context.appLocalizations;
-    final subscriptionInfo = state.subscriptionInfo;
-    final remaining = state.remainingBytes;
     final error = state.error;
     final valueStyle = AppTextStyle.footnote.of(context).toLighter;
     return generateSection(
@@ -126,23 +115,58 @@ class DevicePushView extends ConsumerWidget {
             style: valueStyle,
           ),
         ),
-        ListItem(
-          title: Text(localizations.devicePushRemainingTraffic),
-          trailing: Text(
-            remaining == null
-                ? localizations.unknown
-                : remaining.traffic.show,
+      ],
+    );
+  }
+
+  Widget _subscriptionItem(
+    BuildContext context,
+    DevicePushSubscriptionSnapshot subscription,
+  ) {
+    final localizations = context.appLocalizations;
+    final remaining = subscription.remainingBytes;
+    final remainingText = remaining == null
+        ? localizations.unknown
+        : remaining.traffic.show;
+    final error = subscription.error;
+    final valueStyle = AppTextStyle.footnote.of(context).toLighter;
+    final errorStyle = AppTextStyle.footnote.of(
+      context,
+    ).copyWith(color: context.colorScheme.error);
+    final name = subscription.displayName ?? subscription.id;
+    return ListItem(
+      title: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${localizations.devicePushRemainingTraffic} $remainingText',
             style: valueStyle,
           ),
-        ),
-        if (subscriptionInfo != null && subscriptionInfo.total > 0)
-          ListItem(
-            title: Text(localizations.trafficUsage),
-            subtitle: SubscriptionInfoView(
-              subscriptionInfo: subscriptionInfo,
-            ),
-          ),
-      ],
+          if (error != null)
+            Text(_errorMessage(context, error), style: errorStyle),
+        ],
+      ),
+    );
+  }
+
+  Widget _subscriptionsSection(
+    BuildContext context,
+    List<DevicePushSubscriptionSnapshot> subscriptions,
+  ) {
+    final localizations = context.appLocalizations;
+    return generateSection(
+      title: localizations.devicePushSubscriptions,
+      items: subscriptions.isEmpty
+          ? [
+              ListItem(
+                title: Text(localizations.devicePushNoSubscriptions),
+              ),
+            ]
+          : [
+              for (final subscription in subscriptions)
+                _subscriptionItem(context, subscription),
+            ],
     );
   }
 
@@ -167,6 +191,13 @@ class DevicePushView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(devicePushProvider);
+    final profiles = ref.watch(profilesProvider);
+    final subscriptions = devicePushVisibleSubscriptions(
+      subscriptions: state.subscriptions,
+      revisions: state.revisions,
+      deviceId: state.identity?.deviceId,
+      existingProfileIds: profiles.map((profile) => profile.id),
+    );
     return Scaffold(
       title: context.appLocalizations.devicePush,
       body: ListView(
@@ -177,11 +208,12 @@ class DevicePushView extends ConsumerWidget {
         children: [
           _deviceSection(context, state),
           _statusSection(context, state),
+          _subscriptionsSection(context, subscriptions),
           _syncButton(
             context,
             state,
             () => unawaited(
-              ref.read(devicePushProvider.notifier).sync(),
+              ref.read(devicePushProvider.notifier).sync(manual: true),
             ),
           ),
         ],
