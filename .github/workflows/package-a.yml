@@ -55,8 +55,8 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install 1.100.0 --profile minimal --target aarch64-linux-android
+          rustup toolchain install 1.99.0 --profile minimal --target aarch64-linux-android
           rustup default 1.100.0
-          echo 'RUSTUP_TOOLCHAIN=1.100.0' >> "$GITHUB_ENV"
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -142,6 +142,9 @@ jobs:
         shell: bash
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
+          ANDROID_NDK: ${{ steps.ndk.outputs.ndk-path }}
+          ANDROID_NDK_LATEST_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
           set -euo pipefail
           dart tool/package.dart android --arch arm64 --env stable -v
