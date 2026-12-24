@@ -17,14 +17,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 enum _ProfileField { label, url, autoUpdateInterval }
 
-Future<void> showEditProfile(BuildContext context, Profile profile) =>
-    showExtend<void>(
-      context,
-      builder: (context) => SheetProvider.of(context)!.copyWith(
-        onClose: () => Navigator.maybePop(context),
-        child: EditProfileView(profile: profile),
-      ),
-    );
+Future<void> showEditProfile(BuildContext context, Profile profile) async {
+  if (isCloudManagedProfileId(profile.id)) return;
+  await showExtend<void>(
+    context,
+    builder: (context) => SheetProvider.of(context)!.copyWith(
+      onClose: () => Navigator.maybePop(context),
+      child: EditProfileView(profile: profile),
+    ),
+  );
+}
 
 class EditProfileView extends ConsumerStatefulWidget {
   final Profile profile;
@@ -68,7 +70,9 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
       text: widget.profile.autoUpdateDuration.inMinutes.toString(),
     );
     _setupAction = ref.read(setupActionProvider.notifier);
-    _updateFileInfo();
+    if (!isCloudManagedProfileId(widget.profile.id)) {
+      _updateFileInfo();
+    }
   }
 
   Future<void> _updateFileInfo() async {
@@ -136,6 +140,7 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
   }
 
   Future<void> _handleConfirm({bool ask = false}) async {
+    if (isCloudManagedProfileId(widget.profile.id)) return;
     if (_saving) return;
     setState(() => _saving = true);
     try {
@@ -256,7 +261,7 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
   }
 
   Future<void> _editProfileFile() async {
-    if (_saving) return;
+    if (_saving || isCloudManagedProfileId(widget.profile.id)) return;
     final title = widget.profile.label.takeFirstValid([
       widget.profile.id.toString(),
     ]);
@@ -283,7 +288,7 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
   }
 
   Future<void> _uploadProfileFile() async {
-    if (_saving) return;
+    if (_saving || isCloudManagedProfileId(widget.profile.id)) return;
     final platformFile = await globalState.safeRun(picker.pickerFile);
     if (platformFile == null) return;
     _setFileData(await platformFile.readBytes());
@@ -308,11 +313,16 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
     _fileInfoNotifier.dispose();
     _autoUpdateDurationController.dispose();
     super.dispose();
-    _setupAction.autoApplyProfile();
+    if (!isCloudManagedProfileId(widget.profile.id)) {
+      _setupAction.autoApplyProfile();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (isCloudManagedProfileId(widget.profile.id)) {
+      return const SizedBox.shrink();
+    }
     final appLocalizations = context.appLocalizations;
     final isUrl = widget.profile.type == ProfileType.url;
     final issue = _attempted ? _issue(appLocalizations) : null;
@@ -420,6 +430,7 @@ Future<void> renameProfile(
   Profile profile, {
   bool selectAll = false,
 }) async {
+  if (isCloudManagedProfileId(profile.id)) return;
   final appLocalizations = context.appLocalizations;
   final profilesAction = ref.read(profilesActionProvider.notifier);
   final label = await dialogs.showCommonDialog<String>(

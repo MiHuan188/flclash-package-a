@@ -6,10 +6,13 @@ import 'dart:typed_data';
 import 'package:fl_clash/common/request.dart';
 import 'package:fl_clash/device_push/device_push_error.dart';
 import 'package:fl_clash/device_push/device_push_identity.dart';
+import 'package:fl_clash/device_push/device_push_policy.dart';
 import 'package:fl_clash/models/models.dart';
 
 const devicePushApiBase = 'https://flclash-push-7e3b.pages.dev';
 const _syncPath = '/api/v1/sync';
+const _sharesPath = '/api/v1/device/shares';
+const _redeemPath = '/api/v1/device/shares/redeem';
 const _maxApiResponseBytes = 64 * 1024;
 
 class DevicePushApiClient {
@@ -26,6 +29,8 @@ class DevicePushApiClient {
   final int maxRedirects;
 
   static final Uri _syncUri = Uri.parse('$devicePushApiBase$_syncPath');
+  static final Uri _sharesUri = Uri.parse('$devicePushApiBase$_sharesPath');
+  static final Uri _redeemUri = Uri.parse('$devicePushApiBase$_redeemPath');
 
   Future<DevicePushSyncResponse> sync({
     required DevicePushIdentity identity,
@@ -33,6 +38,7 @@ class DevicePushApiClient {
     required String userAgent,
     SubscriptionInfo? usage,
     List<DevicePushUsage> usages = const [],
+    DevicePushClientUsage? clientUsage,
   }) async {
     final body = utf8.encode(
       json.encode(
@@ -41,6 +47,7 @@ class DevicePushApiClient {
           appVersion: appVersion,
           usage: usage,
           usages: usages,
+          clientUsage: clientUsage,
         ),
       ),
     );
@@ -51,20 +58,80 @@ class DevicePushApiClient {
       userAgent: userAgent,
       headers: const {'Accept': 'application/json'},
       maxBytes: _maxApiResponseBytes,
+      allowedStatuses: const {200, 403},
     );
-    Object? decoded;
-    try {
-      decoded = json.decode(utf8.decode(response.bytes));
-    } on FormatException {
-      throw const DevicePushException(DevicePushError.invalidResponse);
+    if (response.statusCode == 403) {
+      Map<String, Object?> json;
+      try {
+        json = _decodeJsonMap(response.bytes);
+      } on DevicePushException {
+        json = const {};
+      }
+      return DevicePushSyncResponse.fromBlockedJson(json);
     }
-    if (decoded is! Map) {
-      throw const DevicePushException(DevicePushError.invalidResponse);
-    }
+    final json = _decodeJsonMap(response.bytes);
     return DevicePushSyncResponse.fromJson(
-      Map<String, Object?>.from(decoded),
+      json,
       expectedDeviceId: identity.deviceId,
     );
+  }
+
+  Future<DevicePushShare> createShare({
+    required DevicePushIdentity identity,
+    required String subscriptionId,
+    required String userAgent,
+  }) async {
+    final body = utf8.encode(
+      json.encode({
+        'device_id': identity.deviceId,
+        'device_code': identity.deviceCode,
+        'device_secret': identity.deviceSecret,
+        'subscription_id': subscriptionId,
+      }),
+    );
+    final response = await _send(
+      method: 'POST',
+      uri: _sharesUri,
+      body: body,
+      userAgent: userAgent,
+      headers: const {'Accept': 'application/json'},
+      maxBytes: _maxApiResponseBytes,
+      allowedStatuses: const {200, 400, 403, 404, 409},
+    );
+    final json = _decodeJsonMap(response.bytes);
+    if (response.statusCode != 200 || json['ok'] != true) {
+      throw _serverError(json);
+    }
+    return DevicePushShare.fromJson(json);
+  }
+
+  Future<DevicePushRedeemResult> redeemShare({
+    required DevicePushIdentity identity,
+    required String code,
+    required String userAgent,
+  }) async {
+    final body = utf8.encode(
+      json.encode({
+        'device_id': identity.deviceId,
+        'device_code': identity.deviceCode,
+        'device_secret': identity.deviceSecret,
+        'code': code,
+      }),
+    );
+    final response = await _send(
+      method: 'POST',
+      uri: _redeemUri,
+      body: body,
+      userAgent: userAgent,
+      headers: const {'Accept': 'application/json'},
+      maxBytes: _maxApiResponseBytes,
+      allowedStatuses: const {200, 400, 403, 404, 409},
+    );
+    final json = _decodeJsonMap(response.bytes);
+    if (response.statusCode != 200 || json['ok'] != true) {
+      throw _serverError(json);
+    }
+    return DevicePushRedeemResult.fromJson(json);
   }
 
   Future<SubscriptionDownload> downloadSubscription(
@@ -118,6 +185,7 @@ class DevicePushApiClient {
     required Map<String, String> headers,
     required int maxBytes,
     List<int>? body,
+    Set<int> allowedStatuses = const {200},
   }) async {
     if (uri.scheme.toLowerCase() != 'https' || uri.host.isEmpty) {
       throw const DevicePushException(DevicePushError.invalidSubscriptionUrl);
@@ -169,7 +237,7 @@ class DevicePushApiClient {
           target = next;
           continue;
         }
-        if (status != HttpStatus.ok) {
+        if (!allowedStatuses.contains(status)) {
           throw const DevicePushException(DevicePushError.server);
         }
         final bytes = await _readBounded(
@@ -177,6 +245,7 @@ class DevicePushApiClient {
           maxBytes,
         ).timeout(totalTimeout);
         return _HttpResult(
+          statusCode: status,
           headers: _headersOf(response.headers),
           bytes: bytes,
         );
@@ -221,9 +290,39 @@ class DevicePushApiClient {
   }
 }
 
-class _HttpResult {
-  const _HttpResult({required this.headers, required this.bytes});
+Map<String, Object?> _decodeJsonMap(Uint8List bytes) {
+  Object? decoded;
+  try {
+    decoded = json.decode(utf8.decode(bytes));
+  } on FormatException {
+    throw const DevicePushException(DevicePushError.invalidResponse);
+  }
+  if (decoded is! Map) {
+    throw const DevicePushException(DevicePushError.invalidResponse);
+  }
+  return Map<String, Object?>.from(decoded);
+}
 
+DevicePushException _serverError(Map<String, Object?> json) {
+  final code = json['code'];
+  final message = json['error'];
+  return DevicePushException(
+    DevicePushError.server,
+    code: code is String && code.trim().isNotEmpty ? code.trim() : null,
+    message: message is String && message.trim().isNotEmpty
+        ? message.trim()
+        : null,
+  );
+}
+
+class _HttpResult {
+  const _HttpResult({
+    required this.statusCode,
+    required this.headers,
+    required this.bytes,
+  });
+
+  final int statusCode;
   final Map<String, List<String>> headers;
   final Uint8List bytes;
 }
@@ -256,11 +355,24 @@ class DevicePushUsage {
   };
 }
 
+class DevicePushClientUsage {
+  const DevicePushClientUsage({required this.reportId, required this.bytes});
+
+  final String reportId;
+  final int bytes;
+
+  Map<String, Object?> toJson() => {
+    'report_id': reportId,
+    'bytes': bytes,
+  };
+}
+
 Map<String, Object?> devicePushSyncPayload({
   required DevicePushIdentity identity,
   required String appVersion,
   SubscriptionInfo? usage,
   List<DevicePushUsage> usages = const [],
+  DevicePushClientUsage? clientUsage,
 }) {
   final usageJson = usage == null || !devicePushHasUsage(usage)
       ? null
@@ -280,6 +392,8 @@ Map<String, Object?> devicePushSyncPayload({
     'app_version': appVersion,
     if (usageJson != null) 'usage': usageJson,
     if (usageItems.isNotEmpty) 'usages': usageItems,
+    if (clientUsage != null && clientUsage.bytes > 0)
+      'client_usage': clientUsage.toJson(),
   };
 }
 
@@ -290,6 +404,8 @@ class DevicePushSubscription {
     required this.subscriptionUrl,
     required this.legacy,
     required this.revision,
+    required this.shareable,
+    required this.shared,
   });
 
   final String id;
@@ -297,6 +413,8 @@ class DevicePushSubscription {
   final String? subscriptionUrl;
   final bool legacy;
   final Object? revision;
+  final bool shareable;
+  final bool shared;
 }
 
 class DevicePushSyncResponse {
@@ -307,6 +425,12 @@ class DevicePushSyncResponse {
     required this.displayName,
     required this.revision,
     required this.syncAfterSeconds,
+    required this.policy,
+    required this.usageReportId,
+    required this.serverTime,
+    required this.blocked,
+    required this.blockCode,
+    required this.blockError,
   });
 
   final List<DevicePushSubscription> subscriptions;
@@ -315,6 +439,12 @@ class DevicePushSyncResponse {
   final String? displayName;
   final Object? revision;
   final int? syncAfterSeconds;
+  final DevicePushPolicy? policy;
+  final String? usageReportId;
+  final DateTime? serverTime;
+  final bool blocked;
+  final String? blockCode;
+  final String? blockError;
 
   factory DevicePushSyncResponse.fromJson(
     Map<String, Object?> json, {
@@ -351,6 +481,8 @@ class DevicePushSyncResponse {
           subscriptionUrl: subscriptionUrl,
           legacy: true,
           revision: revision,
+          shareable: false,
+          shared: false,
         ),
       ];
     }
@@ -369,6 +501,34 @@ class DevicePushSyncResponse {
       displayName: displayName,
       revision: revision,
       syncAfterSeconds: syncAfterSeconds,
+      policy: _policyOf(json['policy']),
+      usageReportId: _optionalString(json['usage_report_id']),
+      serverTime: _optionalDateTime(json['server_time']),
+      blocked: false,
+      blockCode: null,
+      blockError: null,
+    );
+  }
+
+  factory DevicePushSyncResponse.fromBlockedJson(
+    Map<String, Object?> json,
+  ) {
+    final policy = _policyOf(json['policy']);
+    final code = _optionalString(json['code']);
+    return DevicePushSyncResponse(
+      subscriptions: const [],
+      hasSubscriptionList: false,
+      subscriptionUrl: null,
+      displayName: null,
+      revision: null,
+      syncAfterSeconds: null,
+      policy: policy,
+      usageReportId: _optionalString(json['usage_report_id']),
+      serverTime:
+          _optionalDateTime(json['server_time']) ?? policy?.serverTime,
+      blocked: true,
+      blockCode: code ?? policy?.blockReason,
+      blockError: _optionalString(json['error']),
     );
   }
 }
@@ -382,6 +542,35 @@ String? _optionalString(Object? value) {
   }
   final trimmed = value.trim();
   return trimmed.isEmpty ? null : trimmed;
+}
+
+DateTime? _optionalDateTime(Object? value) {
+  if (value == null) {
+    return null;
+  }
+  if (value is String) {
+    return DateTime.tryParse(value);
+  }
+  if (value is num) {
+    final millis = value.abs() < 100000000000
+        ? value * 1000
+        : value;
+    return DateTime.fromMillisecondsSinceEpoch(
+      millis.round(),
+      isUtc: true,
+    );
+  }
+  throw const DevicePushException(DevicePushError.invalidResponse);
+}
+
+DevicePushPolicy? _policyOf(Object? value) {
+  if (value == null) {
+    return null;
+  }
+  if (value is! Map) {
+    throw const DevicePushException(DevicePushError.invalidResponse);
+  }
+  return DevicePushPolicy.fromJson(Map<String, Object?>.from(value));
 }
 
 List<DevicePushSubscription> _parseSubscriptions(List<dynamic> raw) {
@@ -404,7 +593,11 @@ List<DevicePushSubscription> _parseSubscriptions(List<dynamic> raw) {
       throw const DevicePushException(DevicePushError.invalidResponse);
     }
     final legacy = item['legacy'];
-    if (legacy != null && legacy is! bool) {
+    final shareable = item['shareable'];
+    final shared = item['shared'];
+    if ((legacy != null && legacy is! bool) ||
+        (shareable != null && shareable is! bool) ||
+        (shared != null && shared is! bool)) {
       throw const DevicePushException(DevicePushError.invalidResponse);
     }
     result.add(
@@ -414,6 +607,8 @@ List<DevicePushSubscription> _parseSubscriptions(List<dynamic> raw) {
         subscriptionUrl: _optionalString(item['subscription_url']),
         legacy: legacy == true,
         revision: _optionalRevision(item['revision']),
+        shareable: shareable == true,
+        shared: shared == true,
       ),
     );
   }
@@ -423,6 +618,61 @@ List<DevicePushSubscription> _parseSubscriptions(List<dynamic> raw) {
 Object? _optionalRevision(Object? value) {
   if (value == null || value is num || value is String) {
     return value;
+  }
+  throw const DevicePushException(DevicePushError.invalidResponse);
+}
+
+class DevicePushShare {
+  const DevicePushShare({
+    required this.shareId,
+    required this.code,
+    required this.expiresAt,
+    required this.subscriptionId,
+  });
+
+  final String shareId;
+  final String code;
+  final DateTime? expiresAt;
+  final String subscriptionId;
+
+  factory DevicePushShare.fromJson(Map<String, Object?> json) {
+    return DevicePushShare(
+      shareId: _requiredString(json['share_id']),
+      code: _requiredString(json['code']),
+      expiresAt: _optionalDateTime(json['expires_at']),
+      subscriptionId: _requiredString(json['subscription_id']),
+    );
+  }
+}
+
+class DevicePushRedeemResult {
+  const DevicePushRedeemResult({
+    required this.shareId,
+    required this.subscriptionId,
+    required this.displayName,
+  });
+
+  final String shareId;
+  final String subscriptionId;
+  final String? displayName;
+
+  factory DevicePushRedeemResult.fromJson(Map<String, Object?> json) {
+    final subscription = json['subscription'];
+    if (subscription is! Map) {
+      throw const DevicePushException(DevicePushError.invalidResponse);
+    }
+    final subscriptionMap = Map<String, Object?>.from(subscription);
+    return DevicePushRedeemResult(
+      shareId: _requiredString(json['share_id']),
+      subscriptionId: _requiredString(subscriptionMap['id']),
+      displayName: _optionalString(subscriptionMap['display_name']),
+    );
+  }
+}
+
+String _requiredString(Object? value) {
+  if (value is String && value.trim().isNotEmpty) {
+    return value.trim();
   }
   throw const DevicePushException(DevicePushError.invalidResponse);
 }

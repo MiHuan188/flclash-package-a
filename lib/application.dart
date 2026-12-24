@@ -5,7 +5,7 @@ import 'package:fl_clash/bootstrap.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/window.dart';
 import 'package:fl_clash/device_push/device_push_controller.dart';
-import 'package:fl_clash/device_push/device_push_error.dart';
+import 'package:fl_clash/device_push/device_push_dialogs.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/manager/hotkey_manager.dart';
@@ -77,6 +77,18 @@ class ApplicationState extends ConsumerState<Application>
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((timeStamp) async {
       if (globalState.navigatorKey.currentContext != null) {
+        if (system.isAndroid) {
+          try {
+            await ref
+                .read(devicePushProvider.notifier)
+                .prepareForStartup();
+          } catch (error) {
+            commonPrint.log(
+              'device push startup check failed: ${compactError(error)}',
+              logLevel: LogLevel.warning,
+            );
+          }
+        }
         await bootstrap.attach();
       } else {
         exit(0);
@@ -149,18 +161,7 @@ class ApplicationState extends ConsumerState<Application>
       );
     }
     if (system.isAndroid && globalState.isAttach) {
-      final push = ref.read(devicePushProvider);
-      final networkError =
-          push.error == DevicePushError.network ||
-          push.error == DevicePushError.timeout ||
-          push.subscriptions.any(
-            (subscription) =>
-                subscription.error == DevicePushError.network ||
-                subscription.error == DevicePushError.timeout,
-          );
-      if (networkError) {
-        _syncDevicePush();
-      }
+      _syncDevicePush();
     }
   }
 
@@ -169,7 +170,11 @@ class ApplicationState extends ConsumerState<Application>
       return;
     }
     _deviceCodePromptShown = true;
-    final identity = await ref.read(devicePushProvider.notifier).loadIdentity();
+    final controller = ref.read(devicePushProvider.notifier);
+    if (!await controller.shouldShowDeviceCodePrompt()) {
+      return;
+    }
+    final identity = await controller.loadIdentity();
     if (!mounted) {
       return;
     }
@@ -181,26 +186,29 @@ class ApplicationState extends ConsumerState<Application>
       );
       return;
     }
-    final themeContext = globalState.navigatorKey.currentContext;
-    final codeStyle = themeContext == null
-        ? null
-        : AppTextStyle.title2.of(themeContext).toJetBrainsMono;
-    final result = await dialogs.showMessage(
-      title: localizations.devicePushDeviceCode,
-      message: TextSpan(
-        children: [
-          TextSpan(
-            text: identity.prettyDeviceCode,
-            style: codeStyle,
-          ),
-          TextSpan(text: '\n\n${localizations.devicePushShareCodePrompt}'),
-        ],
+    final result = await dialogs.showCommonDialog<DeviceCodeDialogResult>(
+      child: DeviceCodeDialog(
+        code: identity.prettyDeviceCode,
+        onDisableChanged: (disabled) {
+          unawaited(controller.setDeviceCodePromptDisabled(disabled));
+        },
       ),
-      confirmText: localizations.devicePushCopyCode,
-      cancelText: localizations.close,
+      dismissible: false,
     );
-    if (result == true) {
+    if (result == null) {
+      return;
+    }
+    if (result.disablePrompt) {
+      await controller.setDeviceCodePromptDisabled(true);
+    }
+    if (result.copy) {
       await Clipboard.setData(ClipboardData(text: identity.deviceCode));
+      if (mounted) {
+        dialogs.showBanner(
+          currentAppLocalizations.copySuccess,
+          level: BannerLevel.success,
+        );
+      }
     }
   }
 

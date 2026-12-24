@@ -706,6 +706,7 @@ class SetupAction extends _$SetupAction
 
   /// The whole config the profile's recipe makes, as the Core would run it.
   Future<String> getProfileWithId(int profileId) async {
+    if (isCloudManagedProfileId(profileId)) return '';
     try {
       final recipe = await _profileBuilder.recipeOf(
         setupState: await ref.read(setupStateProvider(profileId).future),

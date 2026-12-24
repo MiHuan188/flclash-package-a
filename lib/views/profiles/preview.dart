@@ -1,3 +1,4 @@
+import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/models/profile.dart';
 import 'package:fl_clash/pages/editor.dart';
 import 'package:fl_clash/providers/action.dart';
@@ -11,6 +12,9 @@ class PreviewProfileView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (isCloudManagedProfileId(profile.id)) {
+      return const SizedBox.shrink();
+    }
     return EditorPage(
       title: profile.realLabel,
       load: () async => CodeForgeDocument.fromText(

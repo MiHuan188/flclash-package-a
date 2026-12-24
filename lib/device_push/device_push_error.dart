@@ -13,9 +13,11 @@ enum DevicePushError {
 }
 
 class DevicePushException implements Exception {
-  const DevicePushException(this.error);
+  const DevicePushException(this.error, {this.code, this.message});
 
   final DevicePushError error;
+  final String? code;
+  final String? message;
 
   @override
   String toString() => 'DevicePushException.${error.name}';

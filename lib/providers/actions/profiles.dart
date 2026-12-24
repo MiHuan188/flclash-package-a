@@ -152,12 +152,14 @@ class ProfilesAction extends _$ProfilesAction {
   }
 
   Future<void> saveProfile(Profile profile) {
+    if (isCloudManagedProfileId(profile.id)) return Future<void>.value();
     ref.read(profilesProvider.notifier).put(profile);
     return updateProfile(profile);
   }
 
   /// A download under way for [profile] no longer lands on the saved config.
   Future<void> saveContent(Profile profile, Uint8List bytes) async {
+    if (isCloudManagedProfileId(profile.id)) return;
     final keys = ref.read(updatingKeysProvider.notifier);
     final saved = await profile.saveFile(
       bytes,

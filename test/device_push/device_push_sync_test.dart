@@ -24,6 +24,8 @@ DevicePushSubscription _subscription(
     subscriptionUrl: 'https://example.com/$id.yaml',
     legacy: legacy,
     revision: revision,
+    shareable: !legacy,
+    shared: false,
   );
 }
 

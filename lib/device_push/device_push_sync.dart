@@ -107,6 +107,8 @@ Future<DevicePushSubscriptionBatch> syncDevicePushSubscriptions({
                 id: subscription.id,
                 displayName: subscription.displayName,
                 legacy: subscription.legacy,
+                shareable: subscription.shareable,
+                shared: subscription.shared,
               )
             : _withId(old, subscription);
       case DevicePushSubscriptionAction.skip:
@@ -115,6 +117,8 @@ Future<DevicePushSubscriptionBatch> syncDevicePushSubscriptions({
                 id: subscription.id,
                 displayName: subscription.displayName,
                 legacy: subscription.legacy,
+                shareable: subscription.shareable,
+                shared: subscription.shared,
               )
             : _withId(old, subscription);
     }
@@ -129,7 +133,10 @@ DevicePushSubscriptionSnapshot _withId(
   DevicePushSubscriptionSnapshot old,
   DevicePushSubscription subscription,
 ) {
-  if (old.id == subscription.id && old.legacy == subscription.legacy) {
+  if (old.id == subscription.id &&
+      old.legacy == subscription.legacy &&
+      old.shareable == subscription.shareable &&
+      old.shared == subscription.shared) {
     return old;
   }
   return DevicePushSubscriptionSnapshot(
@@ -139,6 +146,8 @@ DevicePushSubscriptionSnapshot _withId(
     fallbackRemainingBytes: old.fallbackRemainingBytes,
     legacy: subscription.legacy,
     error: old.error,
+    shareable: subscription.shareable,
+    shared: subscription.shared,
   );
 }
 
@@ -154,6 +163,8 @@ DevicePushSubscriptionSnapshot _failedSnapshot(
     fallbackRemainingBytes: old?.fallbackRemainingBytes,
     legacy: subscription.legacy,
     error: error,
+    shareable: subscription.shareable,
+    shared: subscription.shared,
   );
 }
 
@@ -240,7 +251,11 @@ List<DevicePushSubscriptionSnapshot> devicePushVisibleSubscriptions({
   required Map<String, Object?> revisions,
   required String? deviceId,
   required Iterable<int> existingProfileIds,
+  bool showAll = false,
 }) {
+  if (showAll) {
+    return subscriptions.toList(growable: false);
+  }
   final profiles = existingProfileIds.toSet();
   final result = <DevicePushSubscriptionSnapshot>[];
   for (final subscription in subscriptions) {

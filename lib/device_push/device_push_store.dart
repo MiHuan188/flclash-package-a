@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:fl_clash/device_push/device_push_error.dart';
+import 'package:fl_clash/device_push/device_push_policy.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -12,6 +13,8 @@ class DevicePushSubscriptionSnapshot {
     this.fallbackRemainingBytes,
     this.legacy = false,
     this.error,
+    this.shareable = false,
+    this.shared = false,
   });
 
   final String id;
@@ -20,6 +23,8 @@ class DevicePushSubscriptionSnapshot {
   final int? fallbackRemainingBytes;
   final bool legacy;
   final DevicePushError? error;
+  final bool shareable;
+  final bool shared;
 
   int? get remainingBytes {
     final info = subscriptionInfo;
@@ -35,6 +40,8 @@ class DevicePushSubscriptionSnapshot {
     'subscriptionInfo': subscriptionInfo?.toJson(),
     'fallbackRemainingBytes': fallbackRemainingBytes,
     'legacy': legacy,
+    'shareable': shareable,
+    'shared': shared,
     if (error != null) 'error': error!.name,
   };
 
@@ -57,6 +64,8 @@ class DevicePushSubscriptionSnapshot {
           : null,
       legacy: json['legacy'] == true,
       error: errorName is String ? _errorByName(errorName) : null,
+      shareable: json['shareable'] == true,
+      shared: json['shared'] == true,
     );
   }
 }
@@ -80,6 +89,14 @@ class DevicePushSnapshot {
     this.subscriptions = const {},
     this.revisions = const {},
     this.managedProfileIds,
+    this.policy,
+    this.trafficBaselineBytes,
+    this.meterEpoch,
+    this.pendingUsageBytes = 0,
+    this.unreportedUsageBytes = 0,
+    this.usageReportId,
+    this.restorePending = false,
+    this.deviceCodePromptDisabled = false,
   });
 
   final DateTime? lastSyncAt;
@@ -107,6 +124,71 @@ class DevicePushSnapshot {
           fallbackRemainingBytes != null ||
           displayName != null);
 
+  final DevicePushPolicy? policy;
+  final int? trafficBaselineBytes;
+  final String? meterEpoch;
+  final int pendingUsageBytes;
+  final int unreportedUsageBytes;
+  final String? usageReportId;
+  final bool restorePending;
+  final bool deviceCodePromptDisabled;
+
+  DevicePushSnapshot copyWith({
+    DateTime? lastSyncAt,
+    Object? subscriptionInfo = _unset,
+    Object? fallbackRemainingBytes = _unset,
+    Object? displayName = _unset,
+    bool? provisioned,
+    Map<String, DevicePushSubscriptionSnapshot>? subscriptions,
+    Map<String, Object?>? revisions,
+    Object? managedProfileIds = _unset,
+    Object? policy = _unset,
+    Object? trafficBaselineBytes = _unset,
+    Object? meterEpoch = _unset,
+    int? pendingUsageBytes,
+    int? unreportedUsageBytes,
+    Object? usageReportId = _unset,
+    bool? restorePending,
+    bool? deviceCodePromptDisabled,
+  }) {
+    return DevicePushSnapshot(
+      lastSyncAt: lastSyncAt ?? this.lastSyncAt,
+      subscriptionInfo: identical(subscriptionInfo, _unset)
+          ? this.subscriptionInfo
+          : subscriptionInfo as SubscriptionInfo?,
+      fallbackRemainingBytes: identical(fallbackRemainingBytes, _unset)
+          ? this.fallbackRemainingBytes
+          : fallbackRemainingBytes as int?,
+      displayName: identical(displayName, _unset)
+          ? this.displayName
+          : displayName as String?,
+      provisioned: provisioned ?? this.provisioned,
+      subscriptions: subscriptions ?? this.subscriptions,
+      revisions: revisions ?? this.revisions,
+      managedProfileIds: identical(managedProfileIds, _unset)
+          ? this.managedProfileIds
+          : managedProfileIds as Set<int>?,
+      policy: identical(policy, _unset)
+          ? this.policy
+          : policy as DevicePushPolicy?,
+      trafficBaselineBytes: identical(trafficBaselineBytes, _unset)
+          ? this.trafficBaselineBytes
+          : trafficBaselineBytes as int?,
+      meterEpoch: identical(meterEpoch, _unset)
+          ? this.meterEpoch
+          : meterEpoch as String?,
+      pendingUsageBytes: pendingUsageBytes ?? this.pendingUsageBytes,
+      unreportedUsageBytes:
+          unreportedUsageBytes ?? this.unreportedUsageBytes,
+      usageReportId: identical(usageReportId, _unset)
+          ? this.usageReportId
+          : usageReportId as String?,
+      restorePending: restorePending ?? this.restorePending,
+      deviceCodePromptDisabled:
+          deviceCodePromptDisabled ?? this.deviceCodePromptDisabled,
+    );
+  }
+
   Map<String, Object?> toJson() => {
     'lastSyncAt': lastSyncAt?.millisecondsSinceEpoch,
     'subscriptionInfo': subscriptionInfo?.toJson(),
@@ -119,6 +201,14 @@ class DevicePushSnapshot {
     },
     'revisions': revisions,
     'managedProfileIds': managedProfileIds?.toList(),
+    'policy': policy?.toJson(),
+    'trafficBaselineBytes': trafficBaselineBytes,
+    'meterEpoch': meterEpoch,
+    'pendingUsageBytes': pendingUsageBytes,
+    'unreportedUsageBytes': unreportedUsageBytes,
+    'usageReportId': usageReportId,
+    'restorePending': restorePending,
+    'deviceCodePromptDisabled': deviceCodePromptDisabled,
   };
 
   factory DevicePushSnapshot.fromJson(Map<String, Object?> json) {
@@ -164,6 +254,10 @@ class DevicePushSnapshot {
           if (id is num) id.toInt(),
       };
     }
+    final rawPolicy = json['policy'];
+    final baseline = json['trafficBaselineBytes'];
+    final pending = json['pendingUsageBytes'];
+    final unreported = json['unreportedUsageBytes'];
     return DevicePushSnapshot(
       lastSyncAt: lastSyncAt is num
           ? DateTime.fromMillisecondsSinceEpoch(lastSyncAt.toInt())
@@ -179,6 +273,24 @@ class DevicePushSnapshot {
       subscriptions: subscriptions,
       revisions: revisions,
       managedProfileIds: managedProfileIds,
+      policy: rawPolicy is Map
+          ? DevicePushPolicy.fromJson(
+              Map<String, Object?>.from(rawPolicy),
+            )
+          : null,
+      trafficBaselineBytes: baseline is num ? baseline.toInt() : null,
+      meterEpoch: json['meterEpoch'] is String
+          ? json['meterEpoch'] as String
+          : null,
+      pendingUsageBytes: pending is num && pending > 0 ? pending.toInt() : 0,
+      unreportedUsageBytes: unreported is num && unreported > 0
+          ? unreported.toInt()
+          : 0,
+      usageReportId: json['usageReportId'] is String
+          ? json['usageReportId'] as String
+          : null,
+      restorePending: json['restorePending'] == true,
+      deviceCodePromptDisabled: json['deviceCodePromptDisabled'] == true,
     );
   }
 }
@@ -225,3 +337,5 @@ class SharedPreferencesDevicePushSnapshotStore
     }
   }
 }
+
+const _unset = Object();

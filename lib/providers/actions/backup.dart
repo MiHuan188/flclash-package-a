@@ -6,6 +6,31 @@ typedef BackupDelivery = Future<bool> Function(String archivePath);
 /// that downloads writes to [downloadPath], which is removed afterwards.
 typedef BackupFetch = Future<String?> Function(String downloadPath);
 
+DatabaseSnapshot _withoutCloudManagedProfiles(DatabaseSnapshot snapshot) {
+  final cloudIds = snapshot.profiles
+      .where((item) => isCloudManagedProfileId(item.id))
+      .map((item) => item.id)
+      .toSet();
+  if (cloudIds.isEmpty) return snapshot;
+  bool owned(int? profileId) =>
+      profileId != null && cloudIds.contains(profileId);
+  return snapshot.copyWith(
+    profiles: snapshot.profiles
+        .where((item) => !cloudIds.contains(item.id))
+        .toList(),
+    rules: snapshot.rules.where((item) => !owned(item.profileId)).toList(),
+    disabledRules: snapshot.disabledRules
+        .where((item) => !cloudIds.contains(item.profileId))
+        .toList(),
+    proxyGroups: snapshot.proxyGroups
+        .where((item) => !owned(item.profileId))
+        .toList(),
+    proxyDialers: snapshot.proxyDialers
+        .where((item) => !cloudIds.contains(item.profileId))
+        .toList(),
+  );
+}
+
 @Riverpod(keepAlive: true)
 class BackupAction extends _$BackupAction {
   @override
@@ -74,12 +99,23 @@ class BackupAction extends _$BackupAction {
   Future<String> _createArchive(String workDir) async {
     final databaseSnapshotPath = join(workDir, backupDatabaseName);
     await database.customStatement('VACUUM INTO ?', [databaseSnapshotPath]);
-    final (profileIds, scriptIds, providers, mitmModules) = await (
-      database.profilesDao.query().map((item) => item.id).get(),
+    final (profiles, scriptIds, providers, mitmModules) = await (
+      database.profilesDao.query().get(),
       database.scriptsDao.query().map((item) => item.id).get(),
       database.clashProvidersDao.query().get(),
       database.mitmModulesDao.query().get(),
     ).wait;
+    final cloudProfileIds = profiles
+        .where((item) => isCloudManagedProfileId(item.id))
+        .map((item) => item.id)
+        .toList();
+    final profileIds = profiles
+        .where((item) => !isCloudManagedProfileId(item.id))
+        .map((item) => item.id);
+    await _stripCloudProfilesFromSnapshot(
+      databaseSnapshotPath,
+      cloudProfileIds,
+    );
     final configMap = ref
         .read(configProvider)
         .copyWith
@@ -106,6 +142,50 @@ class BackupAction extends _$BackupAction {
     return archivePath;
   }
 
+  Future<void> _stripCloudProfilesFromSnapshot(
+    String databaseSnapshotPath,
+    List<int> profileIds,
+  ) async {
+    if (profileIds.isEmpty) return;
+    await database.customStatement(
+      'ATTACH DATABASE ? AS backup_snapshot',
+      [databaseSnapshotPath],
+    );
+    try {
+      final placeholders = List.filled(profileIds.length, '?').join(',');
+      await database.customStatement(
+        'DELETE FROM backup_snapshot.profiles WHERE id IN ($placeholders)',
+        profileIds,
+      );
+      final tables = await database
+          .customSelect(
+            "SELECT name FROM backup_snapshot.sqlite_master "
+            "WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+          )
+          .get();
+      for (final table in tables) {
+        final name = table.read<String>('name');
+        if (name == 'profiles') continue;
+        final quoted = '"${name.replaceAll('"', '""')}"';
+        final columns = await database
+            .customSelect('PRAGMA backup_snapshot.table_info($quoted)')
+            .get();
+        final hasProfileId = columns.any(
+          (column) => column.read<String>('name') == 'profile_id',
+        );
+        if (!hasProfileId) continue;
+        await database.customStatement(
+          'DELETE FROM backup_snapshot.$quoted '
+          'WHERE profile_id IN ($placeholders)',
+          profileIds,
+        );
+      }
+      await database.customStatement('VACUUM backup_snapshot');
+    } finally {
+      await database.customStatement('DETACH DATABASE backup_snapshot');
+    }
+  }
+
   @visibleForTesting
   Future<void> applyRestore(
     MigrationData data,
@@ -116,7 +196,10 @@ class BackupAction extends _$BackupAction {
     final config = option == RestoreOption.onlyProfiles || configMap == null
         ? null
         : Config.fromJson(configMap);
-    if (data.snapshot case final snapshot?) {
+    final snapshot = data.snapshot == null
+        ? null
+        : _withoutCloudManagedProfiles(data.snapshot!);
+    if (snapshot != null) {
       final strategy = ref.read(appSettingProvider).restoreStrategy;
       final previousProviders = await database.clashProvidersDao.query().get();
       final putBack = stagingDirPath == null
@@ -136,7 +219,7 @@ class BackupAction extends _$BackupAction {
     if (config != null) {
       _restoreSettings(config, configMap?['patchClashConfig']);
     }
-    if (data.snapshot == null) return;
+    if (snapshot == null) return;
     final action = ref.read(mitmModulesActionProvider.notifier);
     await action.recheckConsent();
     await action.clean();

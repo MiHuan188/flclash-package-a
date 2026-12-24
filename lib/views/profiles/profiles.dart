@@ -348,6 +348,7 @@ class ProfileItem extends ConsumerWidget {
   }
 
   Future<void> _handlePreview(BuildContext context) async {
+    if (isCloudManagedProfileId(profile.id)) return;
     unawaited(
       pushNestedPage<void>(context, PreviewProfileView(profile: profile)),
     );
@@ -389,6 +390,7 @@ class ProfileItem extends ConsumerWidget {
   }
 
   Future<void> _handleCopyLink(BuildContext context) async {
+    if (isCloudManagedProfileId(profile.id)) return;
     await Clipboard.setData(ClipboardData(text: profile.url));
     if (context.mounted) {
       dialogs.showBanner(
@@ -399,6 +401,7 @@ class ProfileItem extends ConsumerWidget {
   }
 
   Future<void> _handleExportFile(BuildContext context) async {
+    if (isCloudManagedProfileId(profile.id)) return;
     final appLocalizations = context.appLocalizations;
     final res = await globalState.safeRun<bool>(() async {
       final mFile = await profile.file;
@@ -418,14 +421,17 @@ class ProfileItem extends ConsumerWidget {
   }
 
   void _handlePushGenProfilePage(BuildContext context, int id) {
+    if (isCloudManagedProfileId(id)) return;
     BaseNavigator.push(context, ExtendView(profileId: id));
   }
 
   void _handlePushCustomProfilePage(BuildContext context, int id) {
+    if (isCloudManagedProfileId(id)) return;
     BaseNavigator.push(context, CustomProfileView(profileId: id));
   }
 
   void _handleEdit(BuildContext context) {
+    if (isCloudManagedProfileId(profile.id)) return;
     if (profile.type == ProfileType.custom) {
       _handlePushCustomProfilePage(context, profile.id);
     } else {
@@ -437,6 +443,24 @@ class ProfileItem extends ConsumerWidget {
     final appLocalizations = context.appLocalizations;
     final isUrl = profile.type == ProfileType.url;
     final isCustom = profile.type == ProfileType.custom;
+    if (isCloudManagedProfileId(profile.id)) {
+      return [
+        if (isUrl)
+          PopupMenuItem(
+            glyph: AppGlyphs.sync,
+            label: appLocalizations.sync,
+            onPressed: () => syncProfile(ref, profile),
+          ),
+        PopupMenuItem(
+          danger: true,
+          glyph: AppGlyphs.delete,
+          label: appLocalizations.delete,
+          onPressed: () {
+            _handleDeleteProfile(context, ref);
+          },
+        ),
+      ];
+    }
     return [
       PopupMenuItem(
         glyph: AppGlyphs.edit,

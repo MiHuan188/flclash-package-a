@@ -66,6 +66,7 @@ class ProfileDetailSheet extends ConsumerStatefulWidget {
 class _ProfileDetailSheetState extends ConsumerState<ProfileDetailSheet>
     with ConfigCountsWatch<ProfileDetailSheet> {
   void _handlePreview(Profile profile) {
+    if (isCloudManagedProfileId(profile.id)) return;
     unawaited(
       pushNestedPage<void>(context, PreviewProfileView(profile: profile)),
     );
@@ -99,11 +100,12 @@ class _ProfileDetailSheetState extends ConsumerState<ProfileDetailSheet>
             isLoading: isUpdating,
             onPressed: () => syncProfile(ref, profile),
           ),
-        IconButtonData(
-          glyph: AppGlyphs.eye,
-          tooltip: appLocalizations.runtimeConfig,
-          onPressed: () => _handlePreview(profile),
-        ),
+        if (!isCloudManagedProfileId(profile.id))
+          IconButtonData(
+            glyph: AppGlyphs.eye,
+            tooltip: appLocalizations.runtimeConfig,
+            onPressed: () => _handlePreview(profile),
+          ),
       ],
       body: CustomScrollView(
         slivers: [

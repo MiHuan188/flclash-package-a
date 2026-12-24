@@ -58,6 +58,17 @@ jobs:
           rustup toolchain install 1.99.0 --profile minimal --target aarch64-linux-android
           rustup default 1.100.0
 
+      - name: Cache Rust and Dart native builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            concord
+            plugins/native/rust
+          cache-directories: |
+            .dart_tool/hooks_runner
+            .dart_tool/setup_build_cache
+          cache-on-failure: true
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -153,23 +164,33 @@ jobs:
           dart tool/package.dart android --arch arm64 --env stable -v
           find dist -maxdepth 2 -type f -printf '%p %s bytes\n'
 
-      - name: Inspect release package and signer
+      - name: Verify release package and signer
         shell: bash
         run: |
-          set -u
+          set -euo pipefail
           APK="$(find dist -maxdepth 1 -type f -name '*.apk' | head -n 1)"
           if [ -z "$APK" ]; then
             echo "No APK found"
             exit 1
           fi
           BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
-          echo "apk=$APK"
-          echo "build_tools=$(basename "$BUILD_TOOLS")"
           BADGING="$("$BUILD_TOOLS/aapt2" dump badging "$APK" 2>&1 || true)"
-          echo "package_line=$(printf '%s\n' "$BADGING" | head -n 1)"
+          PACKAGE_LINE="$(printf '%s\n' "$BADGING" | grep -m 1 "^package: name='com.follow.clash'" || true)"
+          if [ -z "$PACKAGE_LINE" ]; then
+            echo "Unexpected package name"
+            exit 1
+          fi
+          echo "package_line=$PACKAGE_LINE"
           CERTS="$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK" 2>&1 || true)"
-          echo "signer_line=$(printf '%s\n' "$CERTS" | grep -m 1 'certificate SHA-256 digest' || true)"
-          echo "expected_signer=06:A9:D7:1D:DB:59:BA:71:04:2D:19:8D:7C:1F:56:93:1E:BF:4C:13:95:F6:D6:B1:63:8A:49:63:E2:29:20:F3"
+          SIGNER_LINE="$(printf '%s\n' "$CERTS" | grep -m 1 'certificate SHA-256 digest' || true)"
+          if [ -z "$SIGNER_LINE" ]; then
+            echo "No signing certificate found"
+            exit 1
+          fi
+          echo "signer_line=$SIGNER_LINE"
+          DIGEST="$(printf '%s\n' "$SIGNER_LINE" | grep -oiE '[0-9a-f]{64}' | head -n 1 | tr 'A-F' 'a-f')"
+          test "$DIGEST" = "1d33d00b0d13a82785838e330124eb9bab0454aa84d2e59fe78f101f462b768f"
+          echo "Release APK verified with the expected MiHuan signing certificate."
 
       - name: Upload APK and checksums
         uses: actions/upload-artifact@v4

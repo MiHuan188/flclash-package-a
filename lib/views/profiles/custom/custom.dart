@@ -220,6 +220,7 @@ class _CustomProfileViewState extends ConsumerState<CustomProfileView> {
   }
 
   void _handleRename() {
+    if (isCloudManagedProfileId(widget.profileId)) return;
     final profile = ref.read(profileProvider(widget.profileId));
     if (profile != null) {
       unawaited(renameProfile(context, ref, profile));
@@ -227,6 +228,7 @@ class _CustomProfileViewState extends ConsumerState<CustomProfileView> {
   }
 
   void _handlePreview() {
+    if (isCloudManagedProfileId(widget.profileId)) return;
     final profile = ref.read(profileProvider(widget.profileId));
     if (profile != null) {
       unawaited(
@@ -237,6 +239,9 @@ class _CustomProfileViewState extends ConsumerState<CustomProfileView> {
 
   @override
   Widget build(BuildContext context) {
+    if (isCloudManagedProfileId(widget.profileId)) {
+      return const SizedBox.shrink();
+    }
     final appLocalizations = context.appLocalizations;
     final profileId = widget.profileId;
     final label = ref.watch(

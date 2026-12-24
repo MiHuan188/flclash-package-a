@@ -92,6 +92,9 @@ class _ExtendViewState extends ConsumerState<ExtendView> {
 
   @override
   Widget build(BuildContext context) {
+    if (isCloudManagedProfileId(widget.profileId)) {
+      return const SizedBox.shrink();
+    }
     final appLocalizations = context.appLocalizations;
     final inputs = _watchInputs();
     if (inputs != null) {

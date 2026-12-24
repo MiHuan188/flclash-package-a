@@ -3,6 +3,7 @@ export 'app_ports.dart';
 export 'app_update.dart';
 export 'changelog.dart';
 export 'cidr.dart';
+export 'cloud_profile.dart';
 export 'compute.dart';
 export 'constant.dart';
 export 'context.dart';
