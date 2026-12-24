@@ -28,7 +28,7 @@ mixin _DevicePushPolicyMixin on Notifier<DevicePushState> {
     }
   }
 
-  Future<DevicePushPolicy?> _policyFromResponse(
+  DevicePushPolicy? _policyFromResponse(
     DevicePushSyncResponse response,
     DevicePushPolicy? previous,
     DateTime now,

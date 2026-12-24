@@ -261,7 +261,7 @@ class DevicePushController extends Notifier<DevicePushState>
   ) async {
     final now = DateTime.now();
     final previousPolicy = snapshot.policy;
-    var policy = await _policyFromResponse(response, previousPolicy, now);
+    var policy = _policyFromResponse(response, previousPolicy, now);
     if (response.blocked) {
       final reason = response.blockCode ?? policy?.blockReason ?? 'blocked';
       policy = (policy ?? const DevicePushPolicy()).copyWith(

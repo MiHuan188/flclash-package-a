@@ -61,17 +61,17 @@ class DevicePushApiClient {
       allowedStatuses: const {200, 403},
     );
     if (response.statusCode == 403) {
-      Map<String, Object?> json;
+      Map<String, Object?> data;
       try {
-        json = _decodeJsonMap(response.bytes);
+        data = _decodeJsonMap(response.bytes);
       } on DevicePushException {
-        json = const {};
+        data = const {};
       }
-      return DevicePushSyncResponse.fromBlockedJson(json);
+      return DevicePushSyncResponse.fromBlockedJson(data);
     }
-    final json = _decodeJsonMap(response.bytes);
+    final data = _decodeJsonMap(response.bytes);
     return DevicePushSyncResponse.fromJson(
-      json,
+      data,
       expectedDeviceId: identity.deviceId,
     );
   }
@@ -98,11 +98,11 @@ class DevicePushApiClient {
       maxBytes: _maxApiResponseBytes,
       allowedStatuses: const {200, 400, 403, 404, 409},
     );
-    final json = _decodeJsonMap(response.bytes);
-    if (response.statusCode != 200 || json['ok'] != true) {
-      throw _serverError(json);
+    final data = _decodeJsonMap(response.bytes);
+    if (response.statusCode != 200 || data['ok'] != true) {
+      throw _serverError(data);
     }
-    return DevicePushShare.fromJson(json);
+    return DevicePushShare.fromJson(data);
   }
 
   Future<DevicePushRedeemResult> redeemShare({
@@ -127,11 +127,11 @@ class DevicePushApiClient {
       maxBytes: _maxApiResponseBytes,
       allowedStatuses: const {200, 400, 403, 404, 409},
     );
-    final json = _decodeJsonMap(response.bytes);
-    if (response.statusCode != 200 || json['ok'] != true) {
-      throw _serverError(json);
+    final data = _decodeJsonMap(response.bytes);
+    if (response.statusCode != 200 || data['ok'] != true) {
+      throw _serverError(data);
     }
-    return DevicePushRedeemResult.fromJson(json);
+    return DevicePushRedeemResult.fromJson(data);
   }
 
   Future<SubscriptionDownload> downloadSubscription(
